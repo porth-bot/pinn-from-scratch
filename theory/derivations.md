@@ -38,7 +38,7 @@ u(0, t) = u(1, t) = 0.        (boundary conditions, BC)
 
 A classical solver discretizes `u` on a grid and turns the differential
 operator into a matrix. A **physics-informed neural network** instead posits a
-smooth parametric function `u_theta(x, t)` — a neural net — and asks it to make
+smooth parametric function `u_theta(x, t)` (a neural net) and asks it to make
 all three lines true *at sampled points*, by minimizing
 
 ```
@@ -57,7 +57,7 @@ at every sampled boundary point. For a smooth `u_theta` that is a strong
 constraint: a continuous residual that vanishes on a dense sample vanishes
 everywhere, and by uniqueness of the (well-posed) PDE the network *is* the
 solution. In practice `L` is only driven small, on a finite sample, so the
-guarantee is approximate — hence every experiment in this repo measures the
+guarantee is approximate; hence every experiment in this repo measures the
 error against an independent ground truth rather than trusting the loss.
 
 **Why the derivatives are exact and this is not circular.** `u_theta` is a
@@ -65,7 +65,7 @@ closed-form composition of linear maps and `tanh`, so `u_t`, `u_x`, `u_xx` are
 themselves closed-form and computed by reverse-mode autograd to machine
 precision (Sec. 5 of the module docstring in `pinn/derivatives.py` writes out
 the batch-diagonal-Jacobian trick). There is **no truncation error in the
-derivative operator** — unlike a finite-difference stencil, whose `O(h^2)` error
+derivative operator**, unlike a finite-difference stencil, whose `O(h^2)` error
 is a separate approximation layered on top of the solution error. The only error
 a PINN makes is how far `u_theta` is from solving the physics; the derivative of
 `u_theta` is exact by construction.
@@ -96,7 +96,7 @@ steps, which is also why the standard adaptive fix runs away here.
 ## 2. The heat equation and its exact Fourier series
 
 The heat solve (`experiments/heat.py`) is deliberately the first one, because it
-has a closed-form solution that is exact rather than a truncation — so the
+has a closed-form solution that is exact rather than a truncation, so the
 PINN's error can be measured pointwise everywhere.
 
 **Setup.** On `[0, 1]` with homogeneous Dirichlet BCs,
@@ -122,7 +122,7 @@ X_k(x) = sin(k pi x),   lambda_k = (k pi)^2,   k = 1, 2, 3, ...
 
 (the `cos` branch is killed by `X(0) = 0`, and `X(1) = 0` quantizes the
 frequency to integer `k`). These `sin(k pi x)` are exactly the Laplacian
-eigenfunctions for this domain and these boundary conditions — a fact Sec. 4
+eigenfunctions for this domain and these boundary conditions, a fact Sec. 4
 leans on again.
 
 **The time factor and the full solution.** With `lambda_k` fixed, the time
@@ -136,7 +136,7 @@ u(x, t) = sum_k a_k sin(k pi x) exp( -alpha (k pi)^2 t ).
 
 The experiment picks `u0` to be a *finite* combination of three modes
 (`k = 1, 2, 3`, amplitudes `1, 1/2, 1/4`). Because each mode is an
-eigenfunction, the heat semigroup only rescales it — the solution never leaves
+eigenfunction, the heat semigroup only rescales it: the solution never leaves
 the span of those three modes, so the sum above is **exact, not a truncated
 series**. That is what makes it a clean ground truth. The modes decay at rates
 `1 : 4 : 9`, so the high mode is gone by mid-time while the fundamental
@@ -239,7 +239,7 @@ u(x, t) = --------------------------------------------------------------------.
 `x - y = sqrt(4 nu t) z`. The Gaussian factor becomes exactly `exp(-z^2)`, the
 Gauss-Hermite weight, and `(x - y)/t = sqrt(4 nu / t) z`. So both integrals are
 `integral exp(-z^2) g(z) dz` with `g` smooth, and a few hundred Gauss-Hermite
-nodes integrate them essentially exactly — no space grid, no Gaussian-tail
+nodes integrate them essentially exactly: no space grid, no Gaussian-tail
 truncation. One numerical wrinkle: `phi(y,0) = exp(-F(y)/(2 nu))` reaches
 `exp(1/(nu pi)) ~ exp(100)`, so the code works in log-space and subtracts a
 per-point maximum from the exponent (it cancels in the numerator/denominator
@@ -247,7 +247,7 @@ ratio). The result is the exact Burgers solution to quadrature precision.
 
 `tests/test_burgers.py` checks it satisfies the PDE by finite differences *away
 from the shock* (inside the thin shock band the FD stencil cannot resolve the
-`u_x ~ -100` gradient, and the FD residual there blows past 1 — documented, not
+`u_x ~ -100` gradient, and the FD residual there blows past 1, documented, not
 hidden), matches the IC, and respects the odd symmetry `u(-x,t) = -u(x,t)` that
 pins `u = 0` at `x in {-1, 0, 1}`.
 
@@ -257,7 +257,7 @@ pins `u = 0` at `x in {-1, 0, 1}`.
 
 The spectral-bias experiment (`experiments/spectral_bias.py`) is the repo's
 honest negative result: a plain PINN learns low-frequency structure first and
-high-frequency structure last, or — on a finite step budget — never. The
+high-frequency structure last, or, on a finite step budget, never. The
 explanation is the neural tangent kernel, and it connects directly to the NTK
 derivation in the sibling repo.
 
@@ -273,8 +273,8 @@ e_i(s) = (1 - eta lambda_i)^s  e_i(0).
 
 Each eigendirection decays geometrically at its own rate: **large-eigenvalue
 directions are learned fast, small-eigenvalue directions slowly.** This
-`(1 - eta lambda)^s` geometric series is derived from scratch — for a two-layer
-ReLU network whose NTK is computed in closed form — in gp-from-scratch,
+`(1 - eta lambda)^s` geometric series is derived from scratch (for a two-layer
+ReLU network whose NTK is computed in closed form) in gp-from-scratch,
 `theory/derivations.md` Sec. 6-7 ("Arc-cosine kernels" and "NNGP, NTK, and
 linearized gradient descent"). This section is the same statement, applied to a
 network solving a PDE rather than doing regression.
@@ -285,7 +285,7 @@ are essentially sinusoids; its eigenvalues **decay with frequency**. So the
 eigendirection carrying a `sin(k pi x)` component has an eigenvalue that shrinks
 as `k` grows, its `(1 - eta lambda_k)^s` factor decays more slowly, and the mode
 is learned later. "Spectral bias" is exactly this coupling of frequency to
-eigenvalue — nothing more mysterious.
+eigenvalue, nothing more mysterious.
 
 **The measurement, and the design choice that makes it honest.** The experiment
 solves the heat equation with a single-mode IC `sin(k pi x)` for
@@ -300,8 +300,8 @@ alpha_k (k pi)^2 = alpha_1 pi^2      for every k,
 so every target has the *identical* `O(1)` amplitude and time envelope
 `exp(-alpha_1 pi^2 t)`, and the only thing varying across the sweep is the
 spatial frequency. Without it, a high-`k` solution would decay to ~0 over most
-of the domain and a lazy network outputting `u = 0` would score a *small* error
-— frequency and amplitude would be confounded and the failure would be
+of the domain and a lazy network outputting `u = 0` would score a *small* error:
+frequency and amplitude would be confounded and the failure would be
 unmeasurable. Measured (seed 0, width 64, depth 4, 8000 Adam steps), steps to
 reach 10% relative L2 error grow `200, 400, 800, 1800, 7400, never` for
 `k = 1..32`: roughly a doubling per octave, then a wall.
@@ -316,7 +316,7 @@ gamma(v)^T gamma(v') / m  =  (1/m) sum_i cos( 2 pi b_i . (v - v') )
    -> E_b[ cos(2 pi b . d) ]  =  exp( -2 pi^2 sum_j sigma_j^2 d_j^2 ),   d = v - v',
 ```
 
-a stationary Gaussian kernel whose bandwidth is `sigma` — a bandwidth *we
+a stationary Gaussian kernel whose bandwidth is `sigma`, a bandwidth *we
 choose*. Cranking `sigma` up flattens the composed model's tangent-kernel
 eigenvalues across frequencies, so high-frequency components stop being
 suppressed. `tests/test_features.py` checks the finite-`m` inner product against
@@ -336,7 +336,7 @@ them, and two design points are worth writing down.
 
 **Interior points carry `requires_grad`.** The residual `r(x_i, t_i)` needs the
 network's derivatives *at the collocation points*, so the sampler returns
-interior coordinates with `requires_grad_(True)` already set — autograd then
+interior coordinates with `requires_grad_(True)` already set; autograd then
 differentiates `u_theta` with respect to those very inputs to form `u_t`,
 `u_xx`. IC and BC points do not need this: they enter only through
 `u_theta` values, not its derivatives, so they are plain tensors. This is why
@@ -345,7 +345,7 @@ rather than one uniform draw.
 
 **Fixed sample vs. resampling.** Every sampler takes an explicit
 `torch.Generator`, and the experiments draw the collocation set *once* and reuse
-it — reproducible, and cheaper (the interior forward/backward graph structure is
+it: reproducible, and cheaper (the interior forward/backward graph structure is
 stable). The alternative, resampling every step, is an unbiased estimate of the
 continuous residual integral and can help on stiff problems; it is deferred
 work. The honest cost of a fixed set is that the network can overfit the sampled
@@ -372,7 +372,7 @@ production.
 solved to machine precision in milliseconds by a spectral method (it *is* the
 Fourier series of Sec. 2) or by Crank-Nicolson on a modest grid. Viscous
 Burgers has the Cole-Hopf ground truth of Sec. 3, computed here by a
-few-hundred-node quadrature in a fraction of a second — orders of magnitude
+few-hundred-node quadrature in a fraction of a second, orders of magnitude
 faster and more accurate than the ~30-minute PINN train that reaches `~1%`
 relative L2. For low-dimensional, smooth, well-posed forward problems on regular
 domains, finite differences / finite elements / spectral methods win on speed,
@@ -387,7 +387,7 @@ demonstrate, stated so the scope is honest):
 - **Inverse problems.** When a coefficient (e.g. `nu`, or a spatially varying
   `alpha(x)`) is unknown and must be recovered from sparse measurements, the PINN
   loss simply adds a data-fit term and optimizes the coefficient alongside the
-  weights — no re-meshing, no adjoint solver to hand-derive. This is the setting
+  weights: no re-meshing, no adjoint solver to hand-derive. This is the setting
   where PINNs are genuinely competitive, and it is a roadmap item, not a result
   here.
 - **High dimension.** A grid solver's cost is exponential in the number of
@@ -398,8 +398,8 @@ demonstrate, stated so the scope is honest):
   domain; collocation points can be sampled anywhere.
 
 The repo is a **from-scratch study of the method's mechanics and failure
-modes** — exact derivatives, exact ground truths, a measured spectral-bias
-failure and its kernel explanation — not an argument that PINNs are the right
+modes** (exact derivatives, exact ground truths, a measured spectral-bias
+failure and its kernel explanation), not an argument that PINNs are the right
 solver for a 1D heat equation. The README says the same.
 
 ---
