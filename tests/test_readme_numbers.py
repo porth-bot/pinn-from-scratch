@@ -12,7 +12,7 @@ found seven drifted numbers; grokking-transformer's found three. So this is
 the third repo in the series to be given it, and what it covers is stated
 rather than implied:
 
-  covered   Secs. 1, 11, 12, 13, 15, 16, 17 -- the width/collocation sweeps
+  covered   Secs. 1, 11, 12, 13, 15, 16, 17, 18 -- the width/collocation sweeps
             and every high-dimensional section, which is the work that has
             been rewritten most
   uncovered Secs. 2-10 and 14, whose logs are here but whose tables this
@@ -650,6 +650,75 @@ def test_the_head_to_head_against_the_network():
         check(pinn_error / float(best["rel_l2"]), row[5], f"{ic}: accuracy ratio")
         check(pinn_seconds / float(best["seconds"]), row[6], f"{ic}: speed ratio")
 
+
+# -- Sec. 18: Adam against Adam-then-L-BFGS on Burgers ------------------------
+
+def _optimizer_burgers():
+    """The log as {seed: {arm: row}}, the one place the layout is read."""
+    out = {}
+    for r in rows("optimizer_burgers"):
+        out.setdefault(int(r["seed"]), {})[r["arm"]] = r
+    return out
+
+
+def test_the_burgers_optimizer_error_table():
+    text = section(18)
+    log = _optimizer_burgers()
+    body = table(text, 0)
+    assert len(body) == len(log) == 3
+    for row in body:
+        seed = int(row[0])
+        a, h = log[seed]["adam"], log[seed]["hybrid"]
+        assert row[1] == a["evals"] == h["evals"], f"seed {seed}: evaluations"
+        check(float(a["rel_l2"]), row[2], f"seed {seed}: Adam only")
+        check(float(a["rel_l2_warm"]), row[3], f"seed {seed}: after the warm-up")
+        check(float(h["rel_l2"]), row[4], f"seed {seed}: hybrid")
+        check(float(h["rel_l2"]) / float(a["rel_l2"]), row[5],
+              f"seed {seed}: hybrid / Adam")
+
+
+def test_the_burgers_optimizer_loss_table():
+    log = _optimizer_burgers()
+    body = table(section(18), 1)
+    assert len(body) == 3
+    for row in body:
+        a, h = log[int(row[0])]["adam"], log[int(row[0])]["hybrid"]
+        check(float(a["loss"]), row[1], f"seed {row[0]}: Adam loss")
+        check(float(h["loss"]), row[2], f"seed {row[0]}: hybrid loss")
+        check(float(a["loss"]) / float(h["loss"]), row[3],
+              f"seed {row[0]}: loss ratio")
+
+
+def test_the_burgers_optimizer_claims_in_the_prose():
+    """The sentences, not just the tables: which seeds it helped on, that the
+    one it hurt on still had its loss cut, the iteration counts, the budget."""
+    text = prose(section(18))
+    log = _optimizer_burgers()
+    ratio = {s: float(v["hybrid"]["rel_l2"]) / float(v["adam"]["rel_l2"])
+             for s, v in log.items()}
+    assert [s for s, r in ratio.items() if r < 1] == [0, 2]
+    assert [s for s, r in ratio.items() if r > 1] == [1]
+    assert "helped on seeds 0 and 2 and **hurt on seed 1**" in text
+    check(ratio[1], re.search(r"ended ([\d.]+)× worse", text).group(1),
+          "the seed-1 ratio quoted in prose")
+    loss_cut = min(float(v["adam"]["loss"]) / float(v["hybrid"]["loss"])
+                   for v in log.values())
+    check(loss_cut, re.search(r"by a factor of ([\d.]+) or more", text).group(1),
+          "the smallest loss reduction")
+    iters = [int(log[s]["hybrid"]["lbfgs_iters"]) for s in (0, 1, 2)]
+    assert f"{iters[0]}, {iters[1]} and {iters[2]} iterations" in text
+    per_iter = statistics.mean(
+        (int(log[s]["hybrid"]["evals"]) - int(log[s]["hybrid"]["adam_steps"]))
+        / int(log[s]["hybrid"]["lbfgs_iters"]) for s in (0, 1, 2))
+    check(per_iter, re.search(r"about ([\d.]+) evaluations per", text).group(1),
+          "evaluations per L-BFGS iteration")
+    cfg = {r["adam_steps"] for r in log[0].values()}
+    assert "first 1500 Adam steps" in text and "1500" in cfg
+    assert all(int(v["adam"]["evals"]) == int(v["hybrid"]["evals"])
+               and 3000 <= int(v["adam"]["evals"]) < 3020 for v in log.values())
+    assert all(v["adam"]["finite"] == v["hybrid"]["finite"] == "1"
+               for v in log.values())
+    assert "seconds" not in rows("optimizer_burgers")[0]
 
 # --- the counts the documents quote about the repo itself -----------------
 #

@@ -1503,6 +1503,63 @@ results as horizontal lines; the $r=1$ pair sits at machine precision. (middle)
 the order study: the sine's slope doubles at a turning time. (right) accuracy
 against wall-clock at $r=0.5$, the PINN's two runs marked with stars.*
 
+### 18. Adam against Adam-then-L-BFGS on the Burgers shock (`experiments/optimizer_burgers.py`)
+
+§4 compared the two optimizers on the heat equation with one seed, and its own
+caveat guessed that the Adam warm-up matters more on a stiffer loss such as the
+Burgers shock. This measures the half of that guess that can be measured
+cheaply: the Burgers problem of §2 (Cole-Hopf truth), three seeds, and two arms
+at an **equal number of loss-and-gradient evaluations**. The *Adam only* arm
+runs Adam for the whole budget. The *Adam then L-BFGS* arm runs the first 1500
+Adam steps, then torch's L-BFGS with a strong-Wolfe line search until the
+closure has been called about 3000 times in total, counting every line-search
+call. L-BFGS is run in chunks and stops at the first chunk boundary past the
+budget, so the hybrid overshoots by a few evaluations, and the Adam arm is given
+exactly as many steps as the hybrid used. Within a seed the init, the fixed
+collocation set and the loss are identical. The network is smaller than §2's
+(width 32, depth 4, 2000 interior points) so that the whole experiment runs in
+a couple of minutes, which means these errors sit near $10^{-1}$ and are not
+comparable to §2's 1.17e-2: this is the early-training regime, not a converged
+one.
+
+| seed | evaluations | Adam only | after the 1500 Adam steps | Adam then L-BFGS | hybrid / Adam |
+|---|---|---|---|---|---|
+| 0 | 3012 | 2.31e-1 | 4.18e-1 | 6.16e-2 | 0.267 |
+| 1 | 3008 | 2.05e-1 | 4.06e-1 | 2.50e-1 | 1.219 |
+| 2 | 3010 | 1.09e-1 | 4.08e-1 | 4.13e-2 | 0.378 |
+
+*Relative $L^2$ error against the Cole-Hopf solution, from `logs/optimizer_burgers.csv`.
+Each ratio is computed from the unrounded log values.*
+
+L-BFGS helped on seeds 0 and 2 and **hurt on seed 1**, where it ended 1.219×
+worse than Adam. Two seeds out of three is not enough to say how often it helps,
+and the result should be read as "it does not always help", not as an average.
+The loss tells a different story from the error:
+
+| seed | Adam only loss | hybrid loss | Adam / hybrid |
+|---|---|---|---|
+| 0 | 2.11e-2 | 5.06e-4 | 41.7 |
+| 1 | 2.18e-2 | 1.88e-3 | 11.6 |
+| 2 | 1.25e-2 | 2.28e-4 | 55.1 |
+
+L-BFGS lowered the training loss by a factor of 11.6 or more on every seed,
+including seed 1, so on seed 1 it did what an optimizer is for and still left a
+worse solution. A lower PINN loss is not a lower error against truth here.
+L-BFGS used
+1273, 1263 and 1288 iterations on the three seeds, about 1.2 evaluations per
+iteration, so the line search was cheap on this loss.
+
+What this does not show. It is one budget, one warm-up split (half and half),
+one network size and one learning rate, none tuned. L-BFGS from a cold start on
+Burgers was not run, so §4's remark that it can stall in a bad minimum is still
+a guess. The runs end at errors near $10^{-1}$, so whether the hybrid's lead
+survives a budget long enough to reach §2's 1e-2 is open. The log has no
+timing, so no wall-clock claim is made, and the evaluation count is the only
+cost measured. Rerunning the script reproduces the log byte for byte on this
+machine (single thread, CPU).
+
+<p align="center"><img src="figures/optimizer_burgers.png" width="460"></p>
+
 ## Reproduce
 
 Every figure, from a clean clone, without training anything:
@@ -1511,7 +1568,7 @@ Every figure, from a clean clone, without training anything:
 python -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # 439 tests, then all 21 figures: 1-4 min
+./reproduce.sh                  # 448 tests, then all 22 figures: 1-4 min
 ```
 
 Training this repo end to end is the better part of a day of CPU (the timings
@@ -1533,7 +1590,7 @@ committed rather than regenerated on demand.
 To actually retrain:
 
 ```bash
-pytest -q                       # 439 tests, 1-3 min
+pytest -q                       # 448 tests, 1-3 min
 cd experiments
 python heat.py                  # ~25 min (default solve + both sweeps)
 python heat.py --tail           # ~8 min  (final-iterate spread of the width sweep)
@@ -1542,6 +1599,7 @@ python highd_heat.py --metric   # ~2 min  (Monte Carlo metric precision vs d)
 python burgers.py               # ~30 min (Cole-Hopf truth + PINN train)
 python spectral_bias.py         # ~2 h   (12 PINN runs + regression + 3x controls)
 python optimizer_study.py       # ~2.5 min (Adam vs L-BFGS vs hybrid)
+python optimizer_burgers.py     # ~2 min (Burgers: Adam vs Adam then L-BFGS, 3 seeds)
 python adaptive_collocation.py  # ~12 min (RAD/RAR: 3-arm collocation study)
 python crank_nicolson.py        # <1 s   (classical FD baseline vs the PINN)
 python highd_mesh.py --order    # ~6 s   (ADI convergence order; error vs d at fixed N)
@@ -1580,7 +1638,7 @@ so the reproduction path cannot quietly rot.
 
 `tests/test_readme_numbers.py` covers the other way a write-up rots, which no
 figure check can see: a number *typed into a table*. It recomputes Secs. 1, 11,
-12, 13, 15, 16 and 17 out of `logs/`, at the precision this file prints, and it
+12, 13, 15, 16, 17 and 18 out of `logs/`, at the precision this file prints, and it
 found seven drifted numbers on the day it was written. What it does not cover
 yet (Secs. 2–10 and 14) is listed in its own docstring rather than left to be
 assumed.
@@ -1666,7 +1724,8 @@ assumed.
   either: importance-sampled collocation is **1.9× worse at $d=8$ and 12× worse
   at $d=16$**, residual-adaptive collocation changes nothing (inside the seed
   spread), and a 16× range in collocation points at $d=8$ moves the error 1.03×,
-  less than the five-seed spread. (L-BFGS is studied in §4, residual-adaptive
+  less than the five-seed spread. (L-BFGS is studied in §4 and again in §18
+  on Burgers, residual-adaptive
   collocation in §5, and hard boundary conditions in §7; all three were on this
   list. Soft penalties remain the default because the hard ansatz must be
   hand-derived per problem, §7.)
@@ -1694,6 +1753,15 @@ assumed.
   ceiling on the sample as well: 4000 uniform points with exact labels and 20×
   the budget do not determine the solution at $d=8$ to better than 0.254, which
   no choice of objective can beat.
+- **Optimizers: Adam and Adam-then-L-BFGS are tested, nothing else is.** §4
+  (heat, one seed) and §18 (Burgers, three seeds, equal evaluation counts) cover
+  Adam against L-BFGS. §18 finds the hybrid better on two seeds and worse on
+  one, with a lower loss on all three, so L-BFGS is not a free improvement.
+  Still untested: L-BFGS from a cold start on Burgers, any other warm-up split
+  or learning rate, a budget long enough to reach §2's error, the
+  high-dimensional problems of §§11 to 16 (every one of which is Adam only),
+  and any other optimizer (second-order methods beyond L-BFGS, natural
+  gradient).
 - **§15's missing classical baseline is now §17**, and it does not change §15's
   conclusions so much as price them: 25 grid points and 0.7 ms beat three seeds
   of Adam by 9.7× (`sine`) and 4.1× (`pluck`) at $3\times10^{5}$ less

@@ -2,7 +2,7 @@
 #
 # Regenerate every figure in figures/ from the committed logs and checkpoints.
 #
-#     ./reproduce.sh              # 439 tests, then all 21 figures: 1-4 min
+#     ./reproduce.sh              # 448 tests, then all 22 figures: 1-4 min
 #     PYTHON=/path/to/python ./reproduce.sh
 #
 # NO TRAINING happens here, and that is the point. Training this repo end to
@@ -34,7 +34,7 @@
 #     python experiments/highd_arch.py --run       # ~25 min (architecture sweep)
 #     python experiments/wave.py --train    # ~25 min (wave equation, 2 ICs x 3 seeds)
 #     python experiments/wave_leapfrog.py   # ~3 s   (its classical baseline; no training)
-# The cheap ones (optimizer_study, crank_nicolson, highd_mesh, the --check and
+# The cheap ones (optimizer_study, optimizer_burgers (~2 min), crank_nicolson, highd_mesh, the --check and
 # --metric flags) are seconds to minutes each; see the README.
 #
 # Determinism: the replay is pure post-processing of committed files, so it is
@@ -81,7 +81,7 @@ step() {  # step <label> <script> [args...]
 # artifact it reads is committed, and that every checkpoint still loads into the
 # model the experiment builds today -- the failures this script exists to catch.
 step "test suite" -m pytest -q
-step "regenerate all 21 figures from committed artifacts" experiments/reproduce_figures.py
+step "regenerate all 22 figures from committed artifacts" experiments/reproduce_figures.py
 
 echo
 echo "=================================================================="
@@ -106,7 +106,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         | awk '{ y = substr($0, 2, 1); if (y == "M" || substr($0,1,2) == "??") print $2 }')
     echo
     if [ -z "${changed}" ]; then
-        echo "reproduction: all 21 committed figures came back byte-for-byte."
+        echo "reproduction: all 22 committed figures came back byte-for-byte."
     else
         echo "reproduction: DRIFT -- these differ from the committed copies:"
         for f in ${changed}; do echo "    ${f}"; done

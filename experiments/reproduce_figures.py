@@ -6,7 +6,7 @@ twelve PINN solves -- so the artifacts ship with the repo and this script turns
 them back into the figures:
 
     logs/*.csv                  -> heat_convergence, spectral_regression,
-                                   spectral_pinn, optimizer_study,
+                                   spectral_pinn, optimizer_study, optimizer_burgers,
                                    crank_nicolson, inverse, highd_mesh,
                                    highd_pinn, highd_crossover, highd_hjb,
                                    highd_degrade, highd_arch, wave,
@@ -46,6 +46,7 @@ import highd_mesh
 import highd_pinn
 import inverse
 import loss_weighting
+import optimizer_burgers
 import optimizer_study
 import spectral_bias
 import wave
@@ -65,6 +66,7 @@ FIGURES = (
     "spectral_pinn.png",          # spectral_bias, from CSV
     "spectral_fix.png",           # spectral_bias, CSV + the two k=32 checkpoints
     "optimizer_study.png",        # optimizer_study, from CSVs
+    "optimizer_burgers.png",      # optimizer_burgers, from its CSV
     "crank_nicolson.png",         # crank_nicolson, from CSV
     "adaptive_collocation.png",   # adaptive_collocation, from 3 checkpoints
     "hard_bc.png",                # hard_bc, from CSV + the ansatz checkpoint
@@ -84,6 +86,7 @@ LOG_FILES = (
     "heat_collocation.csv", "heat_width.csv",
     "spectral_regression.csv", "spectral_pinn.csv", "spectral_long.csv",
     "optimizer_adam.csv", "optimizer_lbfgs.csv", "optimizer_hybrid.csv",
+    "optimizer_burgers.csv",
     "crank_nicolson.csv", "hard_bc.csv", "adaptive_collocation.csv",
     "inverse.csv", "inverse_trace.csv",
     "loss_weighting.csv", "loss_weighting_trace.csv",
@@ -133,6 +136,8 @@ def main():
         ("spectral bias (regression, sweep, failure/fix)",
          spectral_bias.figures_from_committed),
         ("optimizer study (Adam vs L-BFGS)", optimizer_study.make_figure),
+        ("optimizer study on Burgers (Adam vs Adam then L-BFGS)",
+         optimizer_burgers.make_figure),
         ("Crank-Nicolson baseline", crank_nicolson.figures_from_committed),
         ("adaptive collocation (RAD vs RAR)",
          adaptive_collocation.figures_from_committed),
