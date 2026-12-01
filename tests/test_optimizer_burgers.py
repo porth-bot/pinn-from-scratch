@@ -1,4 +1,4 @@
-"""The Burgers optimizer comparison is only fair if the two arms differ in
+"""The Burgers optimizer comparison is only fair if the arms differ in
 nothing but the optimizer, and its cost accounting is only honest if the
 closure counts every line-search call. These tests check both on a tiny
 problem, plus that the committed log is complete and internally consistent.
@@ -46,13 +46,17 @@ def test_lbfgs_lowers_the_loss():
 def test_arms_use_equal_evaluations_and_rows_are_complete():
     torch.set_num_threads(1)
     rows = ob.run_seed(0, TINY)
-    adam, hybrid = rows
-    assert (adam["arm"], hybrid["arm"]) == ("adam", "hybrid")
+    adam, hybrid, cold = rows
+    assert (adam["arm"], hybrid["arm"], cold["arm"]) == ("adam", "hybrid", "lbfgs")
     assert adam["evals"] == hybrid["evals"] == adam["adam_steps"]
     assert hybrid["adam_steps"] == TINY["warm"]
     assert adam["rel_l2_warm"] == hybrid["rel_l2_warm"]
-    assert set(adam) == set(ob.FIELDS)
-    assert adam["finite"] == hybrid["finite"] == 1
+    # the cold arm: no Adam, never fewer evaluations, overshoot under a chunk
+    assert cold["adam_steps"] == 0 and cold["lbfgs_iters"] >= 1
+    assert adam["evals"] <= cold["evals"] < adam["evals"] + 3 * 26
+    assert cold["rel_l2_warm"] != adam["rel_l2_warm"]   # error at the init
+    assert set(adam) == set(cold) == set(ob.FIELDS)
+    assert adam["finite"] == hybrid["finite"] == cold["finite"] == 1
 
 
 def test_run_seed_is_deterministic():
@@ -65,9 +69,11 @@ def test_committed_log_is_complete_and_has_no_timing():
         reader = csv.DictReader(fh)
         assert reader.fieldnames == ob.FIELDS      # no seconds column
         log = list(reader)
-    assert len(log) == 2 * len(ob.SEEDS)
+    assert len(log) == 3 * len(ob.SEEDS)
     for seed in ob.SEEDS:
-        a, h = [r for r in log if int(r["seed"]) == seed]
-        assert (a["arm"], h["arm"]) == ("adam", "hybrid")
+        a, h, c = [r for r in log if int(r["seed"]) == seed]
+        assert (a["arm"], h["arm"], c["arm"]) == ("adam", "hybrid", "lbfgs")
         assert a["evals"] == h["evals"]            # equal budget, per seed
         assert int(a["evals"]) >= ob.CONFIG["budget"]
+        assert int(c["evals"]) >= int(a["evals"])  # cold arm never gets fewer
+        assert c["adam_steps"] == "0"

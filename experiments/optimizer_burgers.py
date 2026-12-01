@@ -1,14 +1,16 @@
-"""Optimizer study, second problem: Adam vs Adam-then-L-BFGS on Burgers.
+"""Optimizer study, second problem: Adam, Adam-then-L-BFGS and L-BFGS on Burgers.
 
 Sec. 4 compared Adam and L-BFGS on the heat equation with ONE seed, and its own
 caveat says the hybrid's real value is on stiffer losses (the Burgers shock)
 "where L-BFGS from a cold init can stall". That sentence was never measured.
 This script measures it: the Burgers problem of Sec. 2 (Cole-Hopf truth, so the
-error is against truth), three seeds, two arms at an *equal evaluation budget*.
+error is against truth), three seeds, three arms at an *equal evaluation budget*.
 
   adam    Adam for N steps.
   hybrid  Adam for WARM steps, then torch L-BFGS (strong-Wolfe line search)
           until it has used N loss-and-gradient evaluations in total.
+  lbfgs   torch L-BFGS from the init (a cold start), same settings, until it
+          has used the hybrid's evaluation count.
 
 The currency is loss-and-gradient evaluations (one forward+backward over the
 collocation set), the same axis as Sec. 4: Adam spends exactly one per step,
@@ -16,7 +18,12 @@ L-BFGS's closure is called several times per iteration by the line search and
 every call is counted. L-BFGS is run in short chunks and stops at the first
 chunk boundary at or past the budget, so it can overshoot by a few evaluations.
 To keep the arms exactly equal, the hybrid runs first and the Adam arm is then
-given as many steps as the hybrid actually used (``evals`` in the log).
+given as many steps as the hybrid actually used (``evals`` in the log). The
+cold arm is given the same count as its budget and can overshoot it by up to a
+chunk, so it gets at least as many evaluations as the other two, never fewer;
+its ``evals`` is the count it actually used. Its ``rel_l2_warm`` is the error
+at the init, where it started L-BFGS (the other two rows hold the error after
+the shared Adam warm-up).
 
 Everything but the optimizer is fixed within a seed: same init, same fixed
 collocation / IC / BC sets, same loss. The network and collocation set are
@@ -126,7 +133,8 @@ def _row(seed, arm, model, loss_fn, evals, n_adam, n_lb, warm_err):
 
 
 def run_seed(seed, cfg):
-    """Both arms for one seed, at exactly equal evaluation counts."""
+    """All three arms for one seed: Adam and the hybrid at exactly equal
+    evaluation counts, cold L-BFGS at that count or a few past it."""
     # hybrid first: its closure count fixes the budget the Adam arm must match
     m, f = build(seed, cfg)
     adam_steps(m, f, cfg["warm"], cfg["lr"])
@@ -141,7 +149,13 @@ def run_seed(seed, cfg):
     m, f = build(seed, cfg)
     adam_steps(m, f, total, cfg["lr"])
     adam = _row(seed, "adam", m, f, total, total, 0, warm_err)
-    return [adam, hybrid]
+
+    # L-BFGS from the same init, no warm-up: Sec. 4's "can stall" guess
+    m, f = build(seed, cfg)
+    init_err = rel_l2_error(m)
+    used, iters = lbfgs_until(m, f, total, cfg["chunk_iter"])
+    cold = _row(seed, "lbfgs", m, f, used, 0, iters, init_err)
+    return [adam, hybrid, cold]
 
 
 def run(quick=False):
@@ -170,13 +184,20 @@ def arm_values(rows, arm, key="rel_l2"):
 def summarize(rows=None):
     rows = rows or load()
     print(f"{'seed':>4s}  {'evals':>6s}  {'adam':>10s}  {'warm':>10s}  "
-          f"{'hybrid':>10s}  {'hybrid/adam':>11s}")
+          f"{'hybrid':>10s}  {'hybrid/adam':>11s}  {'lbfgs':>10s}  "
+          f"{'lbfgs evals':>11s}  {'lbfgs/adam':>10s}")
     for s in sorted({int(r["seed"]) for r in rows}):
         a = next(r for r in rows if int(r["seed"]) == s and r["arm"] == "adam")
         h = next(r for r in rows if int(r["seed"]) == s and r["arm"] == "hybrid")
         print(f"{s:4d}  {int(a['evals']):6d}  {float(a['rel_l2']):10.3e}  "
               f"{float(h['rel_l2_warm']):10.3e}  {float(h['rel_l2']):10.3e}  "
-              f"{float(h['rel_l2']) / float(a['rel_l2']):11.3f}")
+              f"{float(h['rel_l2']) / float(a['rel_l2']):11.3f}", end="")
+        c = [r for r in rows if int(r["seed"]) == s and r["arm"] == "lbfgs"]
+        if c:
+            c = c[0]
+            print(f"  {float(c['rel_l2']):10.3e}  {int(c['evals']):11d}  "
+                  f"{float(c['rel_l2']) / float(a['rel_l2']):10.3f}", end="")
+        print()
 
 
 def make_figure(rows=None):
@@ -184,15 +205,20 @@ def make_figure(rows=None):
     seeds = sorted({int(r["seed"]) for r in rows})
     fig, ax = plt.subplots(figsize=(4.6, 3.4))
     xs = range(len(seeds))
-    w = 0.27
-    ax.bar([x - w for x in xs],
+    cold = any(r["arm"] == "lbfgs" for r in rows)
+    w = 0.21 if cold else 0.27
+    off = -1.5 * w if cold else -w
+    ax.bar([x + off for x in xs],
            [float(next(r for r in rows if int(r["seed"]) == s
                        and r["arm"] == "hybrid")["rel_l2_warm"]) for s in seeds],
            w, color="#bbb", label="after Adam warmup")
-    ax.bar(list(xs), arm_values(rows, "adam"), w, color="#1f77b4",
-           label="Adam only")
-    ax.bar([x + w for x in xs], arm_values(rows, "hybrid"), w, color="#2a2",
-           label="Adam, then L-BFGS")
+    ax.bar([x + off + w for x in xs], arm_values(rows, "adam"), w,
+           color="#1f77b4", label="Adam only")
+    ax.bar([x + off + 2 * w for x in xs], arm_values(rows, "hybrid"), w,
+           color="#2a2", label="Adam, then L-BFGS")
+    if cold:
+        ax.bar([x + off + 3 * w for x in xs], arm_values(rows, "lbfgs"), w,
+               color="#d62728", label="L-BFGS from init")
     ax.set_xticks(list(xs))
     ax.set_xticklabels([f"seed {s}" for s in seeds])
     ax.set_yscale("log")

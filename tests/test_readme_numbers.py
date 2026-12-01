@@ -651,7 +651,7 @@ def test_the_head_to_head_against_the_network():
         check(pinn_seconds / float(best["seconds"]), row[6], f"{ic}: speed ratio")
 
 
-# -- Sec. 18: Adam against Adam-then-L-BFGS on Burgers ------------------------
+# -- Sec. 18: Adam, Adam-then-L-BFGS and cold L-BFGS on Burgers -------------
 
 def _optimizer_burgers():
     """The log as {seed: {arm: row}}, the one place the layout is read."""
@@ -719,6 +719,59 @@ def test_the_burgers_optimizer_claims_in_the_prose():
     assert all(v["adam"]["finite"] == v["hybrid"]["finite"] == "1"
                for v in log.values())
     assert "seconds" not in rows("optimizer_burgers")[0]
+
+
+def test_the_cold_lbfgs_table():
+    log = _optimizer_burgers()
+    body = table(section(18), 2)
+    assert len(body) == 3
+    for row in body:
+        seed = int(row[0])
+        a, h, c = (log[seed][k] for k in ("adam", "hybrid", "lbfgs"))
+        assert row[1] == c["evals"], f"seed {seed}: cold evaluations"
+        check(float(c["rel_l2"]), row[2], f"seed {seed}: cold L-BFGS error")
+        check(float(c["rel_l2"]) / float(a["rel_l2"]), row[3],
+              f"seed {seed}: cold / Adam")
+        check(float(c["rel_l2"]) / float(h["rel_l2"]), row[4],
+              f"seed {seed}: cold / hybrid")
+        check(float(c["loss"]), row[5], f"seed {seed}: cold loss")
+
+
+def test_the_cold_lbfgs_claims_in_the_prose():
+    """Worse than the hybrid on every seed, no better than Adam on any, never
+    fewer evaluations than the other arms, and seed 0's loss-vs-error point."""
+    text = prose(section(18))
+    log = _optimizer_burgers()
+    cold = {s: v["lbfgs"] for s, v in log.items()}
+    err = lambda r: float(r["rel_l2"])  # noqa: E731
+    loss = lambda r: float(r["loss"])  # noqa: E731
+    assert all(err(cold[s]) > err(log[s]["hybrid"]) for s in log)
+    assert all(err(cold[s]) >= err(log[s]["adam"]) for s in log)
+    assert "worse solution than the hybrid on all three seeds" in text
+    assert "no better than Adam alone on any of them" in text
+    assert all(int(cold[s]["evals"]) >= int(log[s]["hybrid"]["evals"])
+               and int(cold[s]["adam_steps"]) == 0 for s in log)
+    iters = [cold[s]["lbfgs_iters"] for s in (0, 1, 2)]
+    assert f"ran {iters[0]}, {iters[1]} and {iters[2]} iterations" in text
+    evals = [cold[s]["evals"] for s in (0, 1, 2)]
+    assert f"used {evals[0]}, {evals[1]} and {evals[2]} evaluations" in text
+    init = sorted(err_w for err_w in (float(cold[s]["rel_l2_warm"]) for s in log))
+    m = re.search(r"error at the init, where this arm starts, is ([\d.]+) to ([\d]+\.[\d]+)",
+                  text)
+    check(init[0], m.group(1), "lowest init error")
+    check(init[-1], m.group(2), "highest init error")
+    # seed 0: the lowest loss of any row in the log, and a worse error
+    assert min(loss(r) for v in log.values() for r in v.values()) == loss(cold[0])
+    assert "lowest training loss of any arm in this section" in text
+    check(loss(log[0]["adam"]) / loss(cold[0]),
+          re.search(r"([\d.]+)× below Adam's", text).group(1), "seed 0: Adam / cold loss")
+    check(loss(log[0]["hybrid"]) / loss(cold[0]),
+          re.search(r"([\d.]+)× below the hybrid's", text).group(1),
+          "seed 0: hybrid / cold loss")
+    check(err(cold[0]) / err(log[0]["hybrid"]),
+          re.search(r"its error is ([\d.]+)× the hybrid's", text).group(1),
+          "seed 0: cold / hybrid error")
+    assert all(v["lbfgs"]["finite"] == "1" for v in log.values())
 
 # --- the counts the documents quote about the repo itself -----------------
 #

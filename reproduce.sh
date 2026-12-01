@@ -2,7 +2,7 @@
 #
 # Regenerate every figure in figures/ from the committed logs and checkpoints.
 #
-#     ./reproduce.sh              # 448 tests, then all 22 figures: 1-4 min
+#     ./reproduce.sh              # 450 tests, then all 22 figures: 1-4 min
 #     PYTHON=/path/to/python ./reproduce.sh
 #
 # NO TRAINING happens here, and that is the point. Training this repo end to
