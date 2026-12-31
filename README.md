@@ -88,6 +88,10 @@ problems tested.
 | [13](#13-a-second-high-dimensional-pde-so-it-is-not-one-equation-experimentshighd_hjbpy) | a second high-$d$ PDE | linear-quadratic HJB at the same budget |
 | [14](#14-where-it-degrades-anyway-and-which-part-degrades-experimentshighd_degradepy) | which part degrades | samplers, density, seeds, and the supervised control |
 | [15](#15-the-wave-equation-a-dalembert-ground-truth-and-a-kink-experimentswavepy) | the wave equation | d'Alembert on the odd extension, a kink, and a conserved energy |
+| [16](#16-does-a-different-network-fix-it-experimentshighd_archpy) | does a different network fix it? | width, depth and a sine activation in high $d$ |
+| [17](#17-the-leapfrog-baseline-15-owed-experimentswave_leapfrogpy) | the leapfrog baseline | the classical solver for §15, exact at a Courant number of 1 |
+| [18](#18-adam-adam-then-l-bfgs-and-cold-l-bfgs-on-the-burgers-shock-experimentsoptimizer_burgerspy) | Adam and L-BFGS on Burgers | three arms at equal evaluations; a lower loss is not a lower error |
+| [19](#19-levenberg-marquardt-and-what-18s-low-losses-were-worth-experimentssecond_orderpy) | Levenberg-Marquardt on Burgers | the residual at points nobody trained on, and how many points it takes |
 
 ## What a PINN is, and why the derivatives are the whole story
 
@@ -123,9 +127,10 @@ default for that reason, and there is a test asserting exactly this.
 | [`pinn/derivatives.py`](pinn/derivatives.py) | `u_x`, `u_t`, `u_xx`, `u_tt`, `laplacian` via `torch.autograd.grad` with `create_graph=True` (so derivatives are themselves differentiable and can be composed into higher orders). The batch-diagonal-Jacobian trick is written out in the module docstring. |
 | [`pinn/losses.py`](pinn/losses.py) | `residual_loss` (physics passed in as a callable), shared `data_loss` for IC/Dirichlet-BC, reproducible uniform collocation samplers (`interior_points`, `initial_points`, `boundary_points`), and `adaptive_interior_points`: residual-adaptive resampling (RAD; Wu et al. 2023) that pulls points toward large-residual regions like the Burgers shock (§5). Each takes an explicit `torch.Generator`. |
 | [`pinn/features.py`](pinn/features.py) | `FourierFeatures`: a fixed, non-trainable random Fourier map $\gamma(v) = [\cos 2\pi Bv,\ \sin 2\pi Bv]$ with per-coordinate $\sigma$, and `FourierMLP`, a wrapper, so the plain MLP stays bit-for-bit unchanged and the §3 comparison is honest. |
+| [`pinn/gauss_newton.py`](pinn/gauss_newton.py) | `levenberg_marquardt`: damped Gauss-Newton on the stacked residuals, solving whichever of the $p\times p$ and $m\times m$ systems is smaller (§19). For networks of a few thousand parameters. |
 
 The derivations behind all of it (the PINN loss, the heat Fourier series,
-Cole-Hopf start to finish, spectral bias via the NTK) are written out in
+Cole-Hopf start to finish, spectral bias via the NTK, Levenberg-Marquardt) are written out in
 [`theory/derivations.md`](theory/derivations.md).
 
 ## Results
@@ -1572,7 +1577,7 @@ Seed 0 makes the loss point above sharper. There cold L-BFGS reached the lowest
 training loss of any arm in this section, 433× below Adam's and 10.4× below the
 hybrid's, and its error is 3.770× the hybrid's. On these three seeds the
 warm-up changed which low-loss solution L-BFGS landed in, and the loss alone
-could not tell the better one from the worse one.
+could not tell the better one from the worse one. §19 looks for the reason.
 
 What this does not show. It is one budget, one warm-up split (half and half),
 one network size and one learning rate, none tuned. The cold arm is three seeds
@@ -1585,6 +1590,87 @@ machine (single thread, CPU).
 
 <p align="center"><img src="figures/optimizer_burgers.png" width="460"></p>
 
+### 19. Levenberg-Marquardt, and what §18's low losses were worth (`experiments/second_order.py`)
+
+§18 ended with cold L-BFGS reaching the lowest training loss on seed 0 and a
+poor solution. One explanation: §18's network has 3297 parameters and its loss
+has 2512 equations (2000 interior points plus 512 initial and boundary ones),
+so a good enough optimizer can satisfy the PDE at the points and nowhere else.
+If that is right, the PDE residual at points nobody trained on should separate
+from the residual at the training points, and adding points should close the gap.
+
+This section tests both with a stronger optimizer. `pinn/gauss_newton.py` is
+Levenberg-Marquardt: it uses the Jacobian of every residual, not just the
+gradient of the loss, and solves a damped linear least-squares problem each step
+(theory §7). Problem, network and inits are §18's, in float64. Each run takes
+100 steps, with 2000, 4000 and 8000 interior points, and is scored on 20,000
+fresh points as well as on its own.
+
+| interior points | seed | training loss | PDE residual, training points | PDE residual, fresh points | fresh / training | relative $L^2$ error |
+|---|---|---|---|---|---|---|
+| 2000 | 0 | 1.09e-4 | 4.54e-5 | 8.89e-2 | 1957 | 1.74e-1 |
+| 2000 | 1 | 2.83e-6 | 2.35e-6 | 3.50e-3 | 1488 | 7.14e-3 |
+| 2000 | 2 | 3.51e-5 | 2.75e-5 | 1.01e0 | 36785 | 1.54e-1 |
+| 4000 | 0 | 3.71e-6 | 3.52e-6 | 1.42e-4 | 40.4 | 2.82e-3 |
+| 4000 | 1 | 1.97e-6 | 1.79e-6 | 5.43e-5 | 30.3 | 8.81e-4 |
+| 4000 | 2 | 3.37e-6 | 2.92e-6 | 1.31e-3 | 449 | 1.64e-2 |
+| 8000 | 0 | 2.61e-6 | 2.35e-6 | 7.97e-6 | 3.39 | 1.13e-3 |
+| 8000 | 1 | 5.17e-6 | 4.39e-6 | 1.78e-5 | 4.06 | 2.22e-3 |
+| 8000 | 2 | 8.57e-6 | 7.13e-6 | 2.97e-5 | 4.16 | 3.64e-3 |
+
+*Mean squared PDE residuals and error against Cole-Hopf at the last step, from
+`logs/second_order.csv`. The ratio is computed from the unrounded values.*
+
+**With 2000 points the fit was to the points.** The training loss ends at about 1.09e-4
+or lower on every seed, and the residual at fresh points is 1488 to 36785
+times the residual at the training points. On seed 2 the fresh residual ends at
+10.6× its value at the init, while the training loss fell the whole way. Two of
+the three solutions are still off by 15% or more. Seed 1 came out at 7.14e-3
+anyway, so a large gap does not guarantee a bad solution.
+
+**With 8000 points it was to the PDE.** The gap is 3.39 to 4.16×, and all three
+errors are 3.64e-3 or lower. 4000 points is in between: the gap is still 30.3 to
+449×, seed 2 is off by 1.64e-2, and seed 1 has the lowest error of all nine runs,
+8.81e-4. So counting equations points the right way but is not a threshold (4512
+equations already outnumber the 3297 parameters), and a smaller gap made the
+result more even across seeds without ranking every pair of runs.
+
+**The same thing holds for L-BFGS**, so it is the points and not only the
+optimizer. This is §18's cold arm in float64, 3000 evaluations:
+
+| interior points | seed | training loss | PDE residual, training points | PDE residual, fresh points | fresh / training | relative $L^2$ error |
+|---|---|---|---|---|---|---|
+| 2000 | 0 | 4.81e-5 | 3.51e-5 | 2.99e-3 | 85.4 | 2.86e-2 |
+| 2000 | 1 | 1.71e-3 | 5.90e-4 | 3.05e-1 | 518 | 3.39e-1 |
+| 2000 | 2 | 2.76e-3 | 9.10e-4 | 2.35e-1 | 258 | 3.87e-1 |
+| 8000 | 0 | 2.20e-4 | 1.43e-4 | 1.99e-4 | 1.39 | 2.27e-2 |
+| 8000 | 1 | 5.90e-5 | 4.94e-5 | 1.57e-4 | 3.17 | 4.09e-3 |
+| 8000 | 2 | 6.76e-5 | 4.80e-5 | 8.09e-5 | 1.69 | 1.32e-2 |
+
+Going from 2000 to 8000 points lowered the error on all three seeds, by 1.26×,
+82.9× and 29.2×. At 8000 points Levenberg-Marquardt is still 1.84 to 20.1× more accurate
+than L-BFGS. The two are not at equal cost: on this machine a cell at 8000
+points took about 74 s against 59 s, bookkeeping included.
+
+So §18's puzzle has a likely answer: its 2000 points were too few for optimizers
+this strong. The Adam and hybrid arms were not scored on fresh points here. Two
+cautions on reading back. Float64 alone moved §18's cold seed 0 from 2.32e-1 to
+2.86e-2 at the same points and init, so single-seed errors there are fragile. And
+the hybrid was not rerun with more points, so whether the warm-up still
+matters at 8000 is open.
+
+What this does not show. It is three seeds, one network, 100 steps, and uniform
+points fixed for the whole run. Resampling the points during training is the
+other obvious fix and is not tried. A step costs
+$\min(m,p)^2\max(m,p)$ for $m$ equations and $p$ parameters, so this does not
+carry over to a large network as it stands. All three errors at 8000 points are
+below §2's 1.17e-2, which came from a larger network and 20k Adam steps, but
+nothing here was run to compare the two fairly. The log was made with torch 2.14.0
+rather than the pinned 2.13.0. Rerunning the script there reproduces it byte
+for byte, and §18's log also comes back identical on 2.14.0.
+
+<p align="center"><img src="figures/second_order.png" width="980"></p>
+
 ## Reproduce
 
 Every figure, from a clean clone, without training anything:
@@ -1593,7 +1679,7 @@ Every figure, from a clean clone, without training anything:
 python -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # 450 tests, then all 22 figures: 1-4 min
+./reproduce.sh                  # 468 tests, then all 23 figures: 1-4 min
 ```
 
 Training this repo end to end is the better part of a day of CPU (the timings
@@ -1605,7 +1691,7 @@ of the trained network, and only the weights reproduce that. Each experiment
 takes `--figures` to replay its own figures alone.
 
 `requirements.txt` pins the exact versions the committed artifacts were
-produced with (Python 3.12.13, torch 2.13.0); `pyproject.toml` keeps lower
+produced with (Python 3.12.13, torch 2.13.0; §19's log is from 2.14.0); `pyproject.toml` keeps lower
 bounds, which is what CI installs on 3.10 and 3.12. Training is seeded and
 replays on the same torch build: the heat run reproduces its committed loss
 history to every digit the CSV stores, but torch guarantees no bitwise
@@ -1615,7 +1701,7 @@ committed rather than regenerated on demand.
 To actually retrain:
 
 ```bash
-pytest -q                       # 450 tests, 1-3 min
+pytest -q                       # 468 tests, 1-3 min
 cd experiments
 python heat.py                  # ~25 min (default solve + both sweeps)
 python heat.py --tail           # ~8 min  (final-iterate spread of the width sweep)
@@ -1625,6 +1711,7 @@ python burgers.py               # ~30 min (Cole-Hopf truth + PINN train)
 python spectral_bias.py         # ~2 h   (12 PINN runs + regression + 3x controls)
 python optimizer_study.py       # ~2.5 min (Adam vs L-BFGS vs hybrid)
 python optimizer_burgers.py     # ~2 min (Burgers: Adam, Adam then L-BFGS, cold L-BFGS, 3 seeds)
+python second_order.py          # ~11 min (Burgers: Levenberg-Marquardt and L-BFGS, 2000-8000 points)
 python adaptive_collocation.py  # ~12 min (RAD/RAR: 3-arm collocation study)
 python crank_nicolson.py        # <1 s   (classical FD baseline vs the PINN)
 python highd_mesh.py --order    # ~6 s   (ADI convergence order; error vs d at fixed N)
@@ -1663,7 +1750,7 @@ so the reproduction path cannot quietly rot.
 
 `tests/test_readme_numbers.py` covers the other way a write-up rots, which no
 figure check can see: a number *typed into a table*. It recomputes Secs. 1, 11,
-12, 13, 15, 16, 17 and 18 out of `logs/`, at the precision this file prints, and it
+12, 13, 15, 16, 17, 18 and 19 out of `logs/`, at the precision this file prints, and it
 found seven drifted numbers on the day it was written. What it does not cover
 yet (Secs. 2–10 and 14) is listed in its own docstring rather than left to be
 assumed.
@@ -1778,16 +1865,19 @@ assumed.
   ceiling on the sample as well: 4000 uniform points with exact labels and 20×
   the budget do not determine the solution at $d=8$ to better than 0.254, which
   no choice of objective can beat.
-- **Optimizers: Adam, L-BFGS and Adam-then-L-BFGS are tested, nothing else is.** §4
+- **Optimizers: Adam, L-BFGS, Adam-then-L-BFGS and Levenberg-Marquardt are tested, nothing else is.** §4
   (heat, one seed) and §18 (Burgers, three seeds, equal evaluation counts) cover
   Adam against L-BFGS. §18 finds the hybrid better on two seeds and worse on
   one, with a lower loss on all three, so L-BFGS is not a free improvement, and
   L-BFGS from a cold start worse than the hybrid on all three.
+  §19 adds Levenberg-Marquardt and finds that §18's 2000 points were too few
+  for either strong optimizer: the residual was small at the points and large
+  between them, and 8000 points closed most of that gap.
   Still untested: any other warm-up split
-  or learning rate, a budget long enough to reach §2's error, the
+  or learning rate, the hybrid at more points, resampling the points under a
+  second-order optimizer, the
   high-dimensional problems of §§11 to 16 (every one of which is Adam only),
-  and any other optimizer (second-order methods beyond L-BFGS, natural
-  gradient).
+  and any other optimizer (natural gradient).
 - **§15's missing classical baseline is now §17**, and it does not change §15's
   conclusions so much as price them: 25 grid points and 0.7 ms beat three seeds
   of Adam by 9.7× (`sine`) and 4.1× (`pluck`) at $3\times10^{5}$ less

@@ -12,6 +12,9 @@
 # so the two files differ. Transitive dependencies (torch's and matplotlib's
 # own) are left to pip.
 #
+# One exception: logs/second_order.csv (README Sec. 19) was produced with torch
+# 2.14.0 and numpy 2.5.4.
+#
 # NOTE ON EXACT REPRODUCTION: training is seeded and replays bit-for-bit on the
 # same torch build and CPU, but torch does not guarantee cross-version or
 # cross-hardware bitwise determinism. The trained models and CSV logs ship as

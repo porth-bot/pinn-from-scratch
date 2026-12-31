@@ -22,6 +22,7 @@ Contents:
 4. Spectral bias through the NTK eigenspectrum (cross-link to gp-from-scratch)
 5. Collocation sampling: what is sampled, and why it carries a gradient
 6. When classical solvers win (and why this repo is a study, not a claim)
+7. Gauss-Newton and Levenberg-Marquardt, and counting equations
 
 ---
 
@@ -352,7 +353,8 @@ work. The honest cost of a fixed set is that the network can overfit the sampled
 residual between points; the heat convergence sweep measures this directly and
 finds the error *saturates* by ~2000 points on the smooth heat target (capacity
 binds before point density does), so a fixed 4000-point set is not the
-bottleneck here.
+bottleneck here. That sweep trains with Adam on a smooth target; Sec. 7 and README
+§19 are the Burgers shock with second-order optimizers.
 
 **Uniform, not adaptive.** Sampling is uniform on the rectangle. For the
 Burgers shock, where 94% of the squared error concentrates in the thin band
@@ -401,6 +403,55 @@ The repo is a **from-scratch study of the method's mechanics and failure
 modes** (exact derivatives, exact ground truths, a measured spectral-bias
 failure and its kernel explanation), not an argument that PINNs are the right
 solver for a 1D heat equation. The README says the same.
+
+---
+
+## 7. Gauss-Newton and Levenberg-Marquardt, and counting equations
+
+With the collocation points fixed, the loss of Sec. 1 is a finite sum of
+squares. Stack every residual, each divided by the square root of the number of
+its kind, into one vector `r(theta)` of length `m`; then
+
+    L(theta) = ||r(theta)||^2,     grad L = 2 J^T r,     J = dr/dtheta  (m x p).
+
+**The step.** Newton's method needs the Hessian
+
+    H = 2 J^T J + 2 sum_i r_i  (d^2 r_i / dtheta^2).
+
+Gauss-Newton drops the second term, which is small when the residuals are. The
+same step comes from linearizing `r` instead of `L`: minimize
+`||r + J delta||^2`. Levenberg-Marquardt adds a penalty on the step,
+
+    min_delta  ||r + J delta||^2 + lam ||delta||^2
+    =>  (J^T J + lam I) delta = -J^T r.                                (7.1)
+
+As `lam -> 0` this is Gauss-Newton; for large `lam` it is `-J^T r / lam`, a
+short gradient step.
+
+**The smaller system.** From `J^T (J J^T + lam I) = (J^T J + lam I) J^T`,
+multiplying by the two inverses gives
+
+    delta = -(J^T J + lam I)^{-1} J^T r = -J^T (J J^T + lam I)^{-1} r.  (7.2)
+
+The first solves a `p x p` system and the second an `m x m` one.
+`pinn/gauss_newton.py` picks the smaller. `J J^T` is the empirical tangent
+kernel of the residuals, the counterpart of Sec. 4's kernel of `u`, so the step
+divides by the eigenvalues whose smallness makes gradient descent slow.
+
+**Choosing `lam`.** The linear model predicts a decrease
+`||r||^2 - ||r + J delta||^2`. The gain ratio is the actual decrease over that.
+Near 1 the model is good and `lam` falls; near 0 it rises; a step that raises
+the loss is refused and retried with a larger `lam`. For `lam` large enough the
+step is a short descent step, so away from a stationary point some retry
+succeeds and `L` is monotone.
+
+**Counting equations.** If `m < p` and `J` has rank `m`, then `J delta = -r` has
+exact solutions, a `(p - m)`-dimensional family of them: the linearized problem
+can be driven to zero residual at every collocation point while saying nothing
+about the points between. That does not prove that a network overfits (the
+nonlinear problem and the path from the init both matter), but it says where to
+look: compare the residual at the training points with the residual at points
+nobody trained on. README §19 is that measurement.
 
 ---
 

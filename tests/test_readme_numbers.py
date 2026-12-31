@@ -2,7 +2,7 @@
 
 ``tests/test_reproduce_figures.py`` proves every figure can be rebuilt from
 ``logs/``, and ``reproduce.sh`` rebuilds them. Neither looks at a number
-*typed into a table*, and this README has seventeen result sections carrying
+*typed into a table*, and this README has nineteen result sections carrying
 several hundred of them, most transcribed by hand from a sweep that has since
 been extended (Sec. 11's metric convention changed in Sec. 13, Sec. 15's
 baseline arrived in Sec. 17, Sec. 14 rewrote what Sec. 11 and 12 had guessed).
@@ -12,7 +12,7 @@ found seven drifted numbers; grokking-transformer's found three. So this is
 the third repo in the series to be given it, and what it covers is stated
 rather than implied:
 
-  covered   Secs. 1, 11, 12, 13, 15, 16, 17, 18 -- the width/collocation sweeps
+  covered   Secs. 1, 11, 12, 13, 15, 16, 17, 18, 19 -- the width/collocation sweeps
             and every high-dimensional section, which is the work that has
             been rewritten most
   uncovered Secs. 2-10 and 14, whose logs are here but whose tables this
@@ -772,6 +772,95 @@ def test_the_cold_lbfgs_claims_in_the_prose():
           re.search(r"its error is ([\d.]+)× the hybrid's", text).group(1),
           "seed 0: cold / hybrid error")
     assert all(v["lbfgs"]["finite"] == "1" for v in log.values())
+
+
+# -- Sec. 19: Levenberg-Marquardt, training points against fresh ones --------
+
+def _second_order():
+    """{(arm, interior points, seed): rows in step order}"""
+    out = {}
+    for r in rows("second_order"):
+        out.setdefault((r["arm"], int(r["n_interior"]), int(r["seed"])), []).append(r)
+    return out
+
+
+def _gap(trace):
+    return float(trace[-1]["pde_fresh"]) / float(trace[-1]["pde_train"])
+
+
+@pytest.mark.parametrize("index,arm,sizes",
+                         [(0, "lm", (2000, 4000, 8000)), (1, "lbfgs", (2000, 8000))])
+def test_the_second_order_tables(index, arm, sizes):
+    log = _second_order()
+    body = table(section(19), index)
+    assert [(int(r[0]), int(r[1])) for r in body] == [
+        (n, s) for n in sizes for s in (0, 1, 2)]
+    for row in body:
+        n, s = int(row[0]), int(row[1])
+        last = log[arm, n, s][-1]
+        for col, key in ((2, "loss"), (3, "pde_train"), (4, "pde_fresh"), (6, "rel_l2")):
+            check(float(last[key]), row[col], f"{arm} n={n} seed {s}: {key}")
+        check(_gap(log[arm, n, s]), row[5], f"{arm} n={n} seed {s}: fresh / training")
+
+
+def test_the_second_order_claims_in_the_prose():
+    text = prose(section(19))
+    log = _second_order()
+
+    def quoted(pattern, *values):
+        m = re.search(pattern, text)
+        assert m, f"no longer in Sec. 19: {pattern}"
+        assert len(values) == len(m.groups())
+        for value, cell in zip(values, m.groups()):
+            check(value, cell, pattern)
+
+    def last(arm, n, key="rel_l2"):
+        return [float(log[arm, n, s][-1][key]) for s in (0, 1, 2)]
+
+    num = r"([\d.]+(?:e-?\d+)?)"
+    first = log["lm", 2000, 0][0]
+    assert f"network has {first['params']} parameters" in text
+    assert f"loss has {first['equations']} equations" in text
+    mid = log["lm", 4000, 0][0]
+    assert f"{mid['equations']} equations already outnumber the {mid['params']} parameters" in text
+    assert int(first["equations"]) < int(first["params"]) < int(mid["equations"])
+    assert "takes 100 steps" in text
+    assert all(t[-1]["step"] == "100" for (arm, _, _), t in log.items() if arm == "lm")
+
+    # 2000 points
+    quoted(rf"training loss ends at about {num} or lower on every seed", max(last("lm", 2000, "loss")))
+    gaps = {n: sorted(_gap(log["lm", n, s]) for s in (0, 1, 2)) for n in (2000, 4000, 8000)}
+    quoted(rf"fresh points is {num} to {num} times", gaps[2000][0], gaps[2000][-1])
+    seed2 = log["lm", 2000, 2]
+    quoted(rf"On seed 2 the fresh residual ends at {num}× its value at the init",
+           float(seed2[-1]["pde_fresh"]) / float(seed2[0]["pde_fresh"]))
+    losses = [float(r["loss"]) for r in seed2]
+    assert losses == sorted(losses, reverse=True)
+    assert "Two of the three solutions are still off by 15% or more" in text
+    assert sum(x >= 0.15 for x in last("lm", 2000)) == 2
+    quoted(rf"Seed 1 came out at {num} anyway", last("lm", 2000)[1])
+
+    # 8000 and 4000 points
+    quoted(rf"The gap is {num} to {num}×", gaps[8000][0], gaps[8000][-1])
+    quoted(rf"all three errors are {num} or lower", max(last("lm", 8000)))
+    quoted(rf"the gap is still {num} to {num}×", gaps[4000][0], gaps[4000][-1])
+    quoted(rf"seed 2 is off by {num},", last("lm", 4000)[2])
+    quoted(rf"lowest error of all nine runs, {num}\.", last("lm", 4000)[1])
+    assert last("lm", 4000)[1] == min(x for n in gaps for x in last("lm", n))
+
+    # L-BFGS, and the two optimizers against each other
+    cut = [a / b for a, b in zip(last("lbfgs", 2000), last("lbfgs", 8000))]
+    assert min(cut) > 1
+    quoted(rf"all three seeds, by {num}×, {num}× and {num}×", *cut)
+    lead = sorted(a / b for a, b in zip(last("lbfgs", 8000), last("lm", 8000)))
+    quoted(rf"still {num} to {num}× more accurate", lead[0], lead[-1])
+
+    # against Secs. 18 and 2
+    cold = float(_optimizer_burgers()[0]["lbfgs"]["rel_l2"])
+    quoted(rf"cold seed 0 from {num} to {num} at the same", cold, last("lbfgs", 2000)[0])
+    quoted_sec2 = re.search(r"below §2's ([\d.e-]+),", text).group(1)
+    assert f"**{quoted_sec2}**" in section(2)
+    assert max(last("lm", 8000)) < float(quoted_sec2)
 
 # --- the counts the documents quote about the repo itself -----------------
 #
