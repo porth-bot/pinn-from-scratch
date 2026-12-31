@@ -83,6 +83,18 @@ def test_stops_when_no_damping_helps():
     assert info["steps"] == 0 and torch.equal(x, x0)
 
 
+def test_a_predicted_decrease_of_zero_is_not_a_division_by_zero():
+    """At convergence the loss can still drop by a rounding error when the
+    linear model's predicted decrease rounds to exactly 0 (torch 2.16 on Linux
+    did this on the linear problem above). Forced here with a Jacobian too
+    small to move the linearized residual."""
+    x, info = levenberg_marquardt(
+        lambda t: torch.where(t == 0, 1.0, 0.5).double(),
+        lambda t: torch.full((1, 1), 1e-20, dtype=torch.float64),
+        torch.zeros(1, dtype=torch.float64), 5)
+    assert info["steps"] == 1 and info["loss"] == 0.25
+
+
 # -- the Burgers problem -----------------------------------------------------
 
 @pytest.fixture(scope="module")

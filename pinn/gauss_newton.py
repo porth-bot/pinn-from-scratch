@@ -88,7 +88,10 @@ def levenberg_marquardt(
         else:
             break
         lin = r + J @ delta
-        gain = (loss - new) / (loss - float(lin @ lin))
+        predicted = loss - float(lin @ lin)
+        # At convergence both decreases are rounding error and the predicted one
+        # can be 0 or negative; the ratio says nothing then, so lam is kept.
+        gain = (loss - new) / predicted if predicted > 0 else 0.5
         theta, r, loss, done = theta + delta, r_new, new, k
         if gain > 0.75:
             lam = max(lam / 3.0, LAM_MIN)
