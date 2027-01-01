@@ -92,6 +92,7 @@ problems tested.
 | [17](#17-the-leapfrog-baseline-15-owed-experimentswave_leapfrogpy) | the leapfrog baseline | the classical solver for §15, exact at a Courant number of 1 |
 | [18](#18-adam-adam-then-l-bfgs-and-cold-l-bfgs-on-the-burgers-shock-experimentsoptimizer_burgerspy) | Adam and L-BFGS on Burgers | three arms at equal evaluations; a lower loss is not a lower error |
 | [19](#19-levenberg-marquardt-and-what-18s-low-losses-were-worth-experimentssecond_orderpy) | Levenberg-Marquardt on Burgers | the residual at points nobody trained on, and how many points it takes |
+| [20](#20-redrawing-the-points-and-the-warm-up-with-more-of-them-experimentsresampled_pointspy) | redrawn points on Burgers | 2000 new points a step do the work of 8000 kept ones |
 
 ## What a PINN is, and why the derivatives are the whole story
 
@@ -1656,12 +1657,11 @@ So §18's puzzle has a likely answer: its 2000 points were too few for optimizer
 this strong. The Adam and hybrid arms were not scored on fresh points here. Two
 cautions on reading back. Float64 alone moved §18's cold seed 0 from 2.32e-1 to
 2.86e-2 at the same points and init, so single-seed errors there are fragile. And
-the hybrid was not rerun with more points, so whether the warm-up still
-matters at 8000 is open.
+the hybrid was not rerun here with more points; §20 does that.
 
 What this does not show. It is three seeds, one network, 100 steps, and uniform
 points fixed for the whole run. Resampling the points during training is the
-other obvious fix and is not tried. A step costs
+other obvious fix, and §20 tries it. A step costs
 $\min(m,p)^2\max(m,p)$ for $m$ equations and $p$ parameters, so this does not
 carry over to a large network as it stands. All three errors at 8000 points are
 below §2's 1.17e-2, which came from a larger network and 20k Adam steps, but
@@ -1671,6 +1671,82 @@ for byte, and §18's log also comes back identical on 2.14.0.
 
 <p align="center"><img src="figures/second_order.png" width="980"></p>
 
+### 20. Redrawing the points, and the warm-up with more of them (`experiments/resampled_points.py`)
+
+§19 left two things unrun: replacing the collocation points during training, and
+Adam-then-L-BFGS with 8000 points. Both are here, on the same problem, network,
+inits and float64.
+
+**Redrawing.** Levenberg-Marquardt with 2000 interior points, 400 steps. The
+points are kept for the whole run, or replaced by a new uniform draw every 10
+steps, or every step. The optimizer is unchanged, and only its damping carries
+over from one set to the next. The first set is §19's, so the fixed arm's first
+100 steps are §19's run digit for digit.
+
+| points redrawn | seed | training loss, step 400 | PDE residual, fresh points, step 400 | error, step 100 | error, step 400 | median error, steps 300 to 400 |
+|---|---|---|---|---|---|---|
+| never | 0 | 2.61e-9 | 3.78e-1 | 1.74e-1 | 1.66e-1 | 1.66e-1 |
+| never | 1 | 1.74e-9 | 1.85e-3 | 7.14e-3 | 4.84e-3 | 5.14e-3 |
+| never | 2 | 6.54e-9 | 1.17e0 | 1.54e-1 | 1.57e-1 | 1.58e-1 |
+| every 10 steps | 0 | 1.49e-8 | 4.85e-5 | 1.98e-1 | 6.80e-4 | 4.12e-3 |
+| every 10 steps | 1 | 1.67e-9 | 1.35e-4 | 6.61e-3 | 3.72e-3 | 3.25e-3 |
+| every 10 steps | 2 | 3.43e-10 | 1.24e-4 | 1.56e-2 | 4.07e-3 | 8.51e-4 |
+| every step | 0 | 1.65e-5 | 1.07e-4 | 3.20e-3 | 5.70e-3 | 5.25e-4 |
+| every step | 1 | 1.28e-6 | 7.32e-6 | 1.69e-3 | 6.75e-4 | 4.78e-4 |
+| every step | 2 | 5.91e-6 | 8.30e-6 | 3.25e-3 | 5.09e-4 | 5.21e-4 |
+
+*Relative $L^2$ error against Cole-Hopf, from `logs/resampled_points.csv`. The
+median is over the six logged steps from 300 to 400.*
+
+**Redrawing every step fixed it at 2000 points.** All three median errors are
+5.25e-4 or lower. At step 100 the errors are 1.69e-3 to 3.25e-3, and §19's 8000
+fixed points gave 1.13e-3 to 3.64e-3 at the same step. So 2000 new points a step
+did about as well as 8000 kept ones, and each step solves a system 4.45× cheaper
+by §19's operation count.
+
+**More steps on the same points did not.** By step 400 the fixed arm has pushed
+its training loss below 1e-8 on every seed, and two of the three solutions are
+still off by 15% or more.
+
+**Every 10 steps is in between.** It is well below the fixed arm on seeds 0 and
+2, but above redrawing every step on all three medians. Ten steps are enough to
+fit a set: its training losses at step 400 are 1.49e-8 or lower while the residual
+at fresh points is 4.85e-5 or higher.
+
+The cost of redrawing is noise. Each step fits a different sample, so the error
+moves up and down instead of settling. With a redraw every step, seed 0's last
+logged error is 10.9× its median. That is why the table has both columns.
+The training loss is no guide to when to stop: it is on a new sample every time.
+
+**The warm-up with more points.** §18's hybrid is 1500 Adam steps, then L-BFGS
+to 3000 evaluations in total. The cold column is §19's L-BFGS arm.
+
+| interior points | seed | training loss, hybrid | PDE residual, fresh points, hybrid | error, hybrid | error, cold L-BFGS |
+|---|---|---|---|---|---|
+| 2000 | 0 | 4.60e-4 | 2.57e-3 | 6.04e-2 | 2.86e-2 |
+| 2000 | 1 | 1.52e-3 | 1.71e-2 | 1.78e-1 | 3.39e-1 |
+| 2000 | 2 | 2.77e-4 | 1.08e-2 | 3.18e-2 | 3.87e-1 |
+| 8000 | 0 | 5.67e-4 | 3.77e-4 | 2.86e-2 | 2.27e-2 |
+| 8000 | 1 | 1.82e-4 | 2.33e-4 | 2.21e-2 | 4.09e-3 |
+| 8000 | 2 | 1.41e-4 | 2.85e-4 | 1.11e-2 | 1.32e-2 |
+
+Going from 2000 to 8000 points lowered the hybrid's error on all three seeds, by
+2.11×, 8.04× and 2.86×. It also took away most of the case for the warm-up. In
+§18 the hybrid beat a cold start on all three seeds. In float64 it wins two of
+three at 2000 points and one of three at 8000. On three seeds that is no
+evidence that the warm-up helps once there are enough points, and none that it
+hurts.
+
+What this does not show. It is three seeds, one network, and uniform draws. The
+8000 fixed points were not run past step 100, so nothing here compares the two at
+step 400. The redraw was only tried with Levenberg-Marquardt and 2000 points, not
+with L-BFGS, whose curvature history assumes the loss stays the same. Averaging the iterates
+or growing the set near the end might remove the noise, and neither was tried.
+The log was made with torch 2.14.0, like §19's. Rerunning the script there
+reproduces it byte for byte.
+
+<p align="center"><img src="figures/resampled_points.png" width="760"></p>
+
 ## Reproduce
 
 Every figure, from a clean clone, without training anything:
@@ -1679,7 +1755,7 @@ Every figure, from a clean clone, without training anything:
 python -m venv .venv && source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt && pip install -e .
-./reproduce.sh                  # 469 tests, then all 23 figures: 1-4 min
+./reproduce.sh                  # 480 tests, then all 24 figures: 1-4 min
 ```
 
 Training this repo end to end is the better part of a day of CPU (the timings
@@ -1691,7 +1767,7 @@ of the trained network, and only the weights reproduce that. Each experiment
 takes `--figures` to replay its own figures alone.
 
 `requirements.txt` pins the exact versions the committed artifacts were
-produced with (Python 3.12.13, torch 2.13.0; §19's log is from 2.14.0); `pyproject.toml` keeps lower
+produced with (Python 3.12.13, torch 2.13.0; §§19 and 20's logs are from 2.14.0); `pyproject.toml` keeps lower
 bounds, which is what CI installs on 3.10 and 3.12. Training is seeded and
 replays on the same torch build: the heat run reproduces its committed loss
 history to every digit the CSV stores, but torch guarantees no bitwise
@@ -1701,7 +1777,7 @@ committed rather than regenerated on demand.
 To actually retrain:
 
 ```bash
-pytest -q                       # 469 tests, 1-3 min
+pytest -q                       # 480 tests, 1-3 min
 cd experiments
 python heat.py                  # ~25 min (default solve + both sweeps)
 python heat.py --tail           # ~8 min  (final-iterate spread of the width sweep)
@@ -1712,6 +1788,7 @@ python spectral_bias.py         # ~2 h   (12 PINN runs + regression + 3x control
 python optimizer_study.py       # ~2.5 min (Adam vs L-BFGS vs hybrid)
 python optimizer_burgers.py     # ~2 min (Burgers: Adam, Adam then L-BFGS, cold L-BFGS, 3 seeds)
 python second_order.py          # ~11 min (Burgers: Levenberg-Marquardt and L-BFGS, 2000-8000 points)
+python resampled_points.py      # ~11 min on 4 cores (redrawn points, and the hybrid at 8000)
 python adaptive_collocation.py  # ~12 min (RAD/RAR: 3-arm collocation study)
 python crank_nicolson.py        # <1 s   (classical FD baseline vs the PINN)
 python highd_mesh.py --order    # ~6 s   (ADI convergence order; error vs d at fixed N)
@@ -1750,7 +1827,7 @@ so the reproduction path cannot quietly rot.
 
 `tests/test_readme_numbers.py` covers the other way a write-up rots, which no
 figure check can see: a number *typed into a table*. It recomputes Secs. 1, 11,
-12, 13, 15, 16, 17, 18 and 19 out of `logs/`, at the precision this file prints, and it
+12, 13, 15, 16, 17, 18, 19 and 20 out of `logs/`, at the precision this file prints, and it
 found seven drifted numbers on the day it was written. What it does not cover
 yet (Secs. 2–10 and 14) is listed in its own docstring rather than left to be
 assumed.
@@ -1872,10 +1949,11 @@ assumed.
   L-BFGS from a cold start worse than the hybrid on all three.
   §19 adds Levenberg-Marquardt and finds that §18's 2000 points were too few
   for either strong optimizer: the residual was small at the points and large
-  between them, and 8000 points closed most of that gap.
+  between them, and 8000 points closed most of that gap. §20 gets the same from
+  2000 points redrawn every step, and finds that the hybrid's lead over a cold
+  start does not hold up at 8000 points.
   Still untested: any other warm-up split
-  or learning rate, the hybrid at more points, resampling the points under a
-  second-order optimizer, the
+  or learning rate, redrawn points under L-BFGS, the
   high-dimensional problems of §§11 to 16 (every one of which is Adam only),
   and any other optimizer (natural gradient).
 - **§15's missing classical baseline is now §17**, and it does not change §15's

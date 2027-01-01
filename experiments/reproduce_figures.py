@@ -7,7 +7,7 @@ them back into the figures:
 
     logs/*.csv                  -> heat_convergence, spectral_regression,
                                    spectral_pinn, optimizer_study, optimizer_burgers,
-                                   second_order,
+                                   second_order, resampled_points,
                                    crank_nicolson, inverse, highd_mesh,
                                    highd_pinn, highd_crossover, highd_hjb,
                                    highd_degrade, highd_arch, wave,
@@ -49,6 +49,7 @@ import inverse
 import loss_weighting
 import optimizer_burgers
 import optimizer_study
+import resampled_points
 import second_order
 import spectral_bias
 import wave
@@ -70,6 +71,7 @@ FIGURES = (
     "optimizer_study.png",        # optimizer_study, from CSVs
     "optimizer_burgers.png",      # optimizer_burgers, from its CSV
     "second_order.png",           # second_order, from its CSV
+    "resampled_points.png",       # resampled_points, from its CSV
     "crank_nicolson.png",         # crank_nicolson, from CSV
     "adaptive_collocation.png",   # adaptive_collocation, from 3 checkpoints
     "hard_bc.png",                # hard_bc, from CSV + the ansatz checkpoint
@@ -89,7 +91,7 @@ LOG_FILES = (
     "heat_collocation.csv", "heat_width.csv",
     "spectral_regression.csv", "spectral_pinn.csv", "spectral_long.csv",
     "optimizer_adam.csv", "optimizer_lbfgs.csv", "optimizer_hybrid.csv",
-    "optimizer_burgers.csv", "second_order.csv",
+    "optimizer_burgers.csv", "second_order.csv", "resampled_points.csv",
     "crank_nicolson.csv", "hard_bc.csv", "adaptive_collocation.csv",
     "inverse.csv", "inverse_trace.csv",
     "loss_weighting.csv", "loss_weighting_trace.csv",
@@ -143,6 +145,7 @@ def main():
          optimizer_burgers.make_figure),
         ("Levenberg-Marquardt on Burgers (training vs fresh residual)",
          second_order.make_figure),
+        ("redrawn collocation points on Burgers", resampled_points.make_figure),
         ("Crank-Nicolson baseline", crank_nicolson.figures_from_committed),
         ("adaptive collocation (RAD vs RAR)",
          adaptive_collocation.figures_from_committed),

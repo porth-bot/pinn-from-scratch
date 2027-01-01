@@ -348,13 +348,13 @@ rather than one uniform draw.
 `torch.Generator`, and the experiments draw the collocation set *once* and reuse
 it: reproducible, and cheaper (the interior forward/backward graph structure is
 stable). The alternative, resampling every step, is an unbiased estimate of the
-continuous residual integral and can help on stiff problems; it is deferred
-work. The honest cost of a fixed set is that the network can overfit the sampled
+continuous residual integral and can help on stiff problems; README §20
+measures it on the Burgers shock. The honest cost of a fixed set is that the network can overfit the sampled
 residual between points; the heat convergence sweep measures this directly and
 finds the error *saturates* by ~2000 points on the smooth heat target (capacity
 binds before point density does), so a fixed 4000-point set is not the
 bottleneck here. That sweep trains with Adam on a smooth target; Sec. 7 and README
-§19 are the Burgers shock with second-order optimizers.
+§§19 and 20 are the Burgers shock with second-order optimizers.
 
 **Uniform, not adaptive.** Sampling is uniform on the rectangle. For the
 Burgers shock, where 94% of the squared error concentrates in the thin band
@@ -451,7 +451,7 @@ can be driven to zero residual at every collocation point while saying nothing
 about the points between. That does not prove that a network overfits (the
 nonlinear problem and the path from the init both matter), but it says where to
 look: compare the residual at the training points with the residual at points
-nobody trained on. README §19 is that measurement.
+nobody trained on. README §19 is that measurement, and §20 redraws the points instead of adding more.
 
 ---
 

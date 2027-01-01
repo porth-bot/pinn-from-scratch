@@ -2,7 +2,7 @@
 
 ``tests/test_reproduce_figures.py`` proves every figure can be rebuilt from
 ``logs/``, and ``reproduce.sh`` rebuilds them. Neither looks at a number
-*typed into a table*, and this README has nineteen result sections carrying
+*typed into a table*, and this README has twenty result sections carrying
 several hundred of them, most transcribed by hand from a sweep that has since
 been extended (Sec. 11's metric convention changed in Sec. 13, Sec. 15's
 baseline arrived in Sec. 17, Sec. 14 rewrote what Sec. 11 and 12 had guessed).
@@ -12,7 +12,7 @@ found seven drifted numbers; grokking-transformer's found three. So this is
 the third repo in the series to be given it, and what it covers is stated
 rather than implied:
 
-  covered   Secs. 1, 11, 12, 13, 15, 16, 17, 18, 19 -- the width/collocation sweeps
+  covered   Secs. 1, 11, 12, 13, 15, 16, 17, 18, 19, 20 -- the width/collocation sweeps
             and every high-dimensional section, which is the work that has
             been rewritten most
   uncovered Secs. 2-10 and 14, whose logs are here but whose tables this
@@ -151,8 +151,9 @@ def rounds_to(value, text):
     # half a unit, with a hair of slack: a value that lands exactly on the
     # boundary (0.0245 shown to three decimals) prints either way depending on
     # the rounding convention, and which digit appears there is not a
-    # measurement
-    return abs(value - quoted) <= unit / 2 + 1e-12 * max(1.0, abs(quoted))
+    # measurement. The slack is relative to the unit: an absolute one let a
+    # wrong last digit through on losses near 1e-9
+    return abs(value - quoted) <= unit * (0.5 + 1e-6)
 
 
 def check(value, text, what):
@@ -861,6 +862,112 @@ def test_the_second_order_claims_in_the_prose():
     quoted_sec2 = re.search(r"below §2's ([\d.e-]+),", text).group(1)
     assert f"**{quoted_sec2}**" in section(2)
     assert max(last("lm", 8000)) < float(quoted_sec2)
+
+
+# -- Sec. 20: redrawn points, and the hybrid with more of them ---------------
+
+def _resampled():
+    """{(arm, interior points, redraw, seed): {step: row}}"""
+    out = {}
+    for r in rows("resampled_points"):
+        key = (r["arm"], int(r["n_interior"]), int(r["redraw"]), int(r["seed"]))
+        out.setdefault(key, {})[int(r["step"])] = r
+    return out
+
+
+def _late_errors(trace):
+    """The errors at the six logged steps from 300 to 400."""
+    errors = [float(r["rel_l2"]) for step, r in trace.items() if step >= 300]
+    assert len(errors) == 6
+    return errors
+
+
+_REDRAW = {"never": 0, "every 10 steps": 10, "every step": 1}
+
+
+def test_the_redrawn_points_tables():
+    log, old = _resampled(), _second_order()
+    body = table(section(20), 0)
+    assert [(_REDRAW[r[0]], int(r[1])) for r in body] == [
+        (k, s) for k in (0, 10, 1) for s in (0, 1, 2)]
+    for row in body:
+        t = log["lm", 2000, _REDRAW[row[0]], int(row[1])]
+        what = f"redrawn {row[0]}, seed {row[1]}"
+        check(float(t[400]["loss"]), row[2], f"{what}: loss")
+        check(float(t[400]["pde_fresh"]), row[3], f"{what}: fresh residual")
+        check(float(t[100]["rel_l2"]), row[4], f"{what}: error at 100")
+        check(float(t[400]["rel_l2"]), row[5], f"{what}: error at 400")
+        check(statistics.median(_late_errors(t)), row[6], f"{what}: median error")
+    body = table(section(20), 1)
+    assert [(int(r[0]), int(r[1])) for r in body] == [
+        (n, s) for n in (2000, 8000) for s in (0, 1, 2)]
+    for row in body:
+        n, s = int(row[0]), int(row[1])
+        t = log["hybrid", n, 0, s]
+        for col, key in ((2, "loss"), (3, "pde_fresh"), (4, "rel_l2")):
+            check(float(t[max(t)][key]), row[col], f"hybrid n={n} seed {s}: {key}")
+        check(float(old["lbfgs", n, s][-1]["rel_l2"]), row[5], f"cold n={n} seed {s}")
+
+
+def test_the_redrawn_points_claims_in_the_prose():
+    text = prose(section(20))
+    log, old = _resampled(), _second_order()
+    num = r"([\d.]+(?:e-?\d+)?)"
+
+    def quoted(pattern, *values):
+        m = re.search(pattern, text)
+        assert m, f"no longer in Sec. 20: {pattern}"
+        assert len(values) == len(m.groups())
+        for value, cell in zip(values, m.groups()):
+            check(value, cell, pattern)
+
+    seeds = (0, 1, 2)
+    lm = {k: [log["lm", 2000, k, s] for s in seeds] for k in (0, 10, 1)}
+    median = {k: [statistics.median(_late_errors(t)) for t in v] for k, v in lm.items()}
+
+    # redrawn every step, against Sec. 19's 8000 fixed points
+    quoted(rf"All three median errors are {num} or lower", max(median[1]))
+    at100 = sorted(float(t[100]["rel_l2"]) for t in lm[1])
+    quoted(rf"At step 100 the errors are {num} to {num}, and", at100[0], at100[-1])
+    fixed = [old["lm", 8000, s][-1] for s in seeds]
+    assert all(r["step"] == "100" for r in fixed)
+    errors = sorted(float(r["rel_l2"]) for r in fixed)
+    quoted(rf"8000 fixed points gave {num} to {num} at the same step", errors[0], errors[-1])
+    p = int(fixed[0]["params"])
+    few, many = (int(old["lm", n, 0][0]["equations"]) for n in (2000, 8000))
+    assert few < p < many
+    quoted(rf"a system {num}× cheaper", (p * p * many) / (few * few * p))
+    quoted(rf"seed 0's last logged error is {num}× its median",
+           float(lm[1][0][400]["rel_l2"]) / median[1][0])
+
+    # fixed, and redrawn every 10 steps
+    assert "training loss below 1e-8 on every seed" in text
+    assert all(float(t[400]["loss"]) < 1e-8 for t in lm[0])
+    assert "two of the three solutions are still off by 15% or more" in text
+    assert sum(float(t[400]["rel_l2"]) >= 0.15 for t in lm[0]) == 2
+    assert "well below the fixed arm on seeds 0 and 2" in text
+    assert all(median[10][s] < median[0][s] / 10 for s in (0, 2))
+    assert "above redrawing every step on all three medians" in text
+    assert all(a > b for a, b in zip(median[10], median[1]))
+    quoted(rf"training losses at step 400 are {num} or lower while the residual at fresh "
+           rf"points is {num} or higher", max(float(t[400]["loss"]) for t in lm[10]),
+           min(float(t[400]["pde_fresh"]) for t in lm[10]))
+
+    # the hybrid against a cold start
+    def end(n, s):
+        t = log["hybrid", n, 0, s]
+        return float(t[max(t)]["rel_l2"])
+
+    cut = [end(2000, s) / end(8000, s) for s in seeds]
+    assert min(cut) > 1
+    quoted(rf"all three seeds, by {num}×, {num}× and {num}×", *cut)
+    wins = {n: sum(end(n, s) < float(old["lbfgs", n, s][-1]["rel_l2"]) for s in seeds)
+            for n in (2000, 8000)}
+    assert wins == {2000: 2, 8000: 1}
+    assert "wins two of three at 2000 points and one of three at 8000" in text
+    sec18 = _optimizer_burgers()
+    assert all(float(v["hybrid"]["rel_l2"]) < float(v["lbfgs"]["rel_l2"])
+               for v in sec18.values())
 
 # --- the counts the documents quote about the repo itself -----------------
 #
