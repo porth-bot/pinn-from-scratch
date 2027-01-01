@@ -142,7 +142,12 @@ def test_alpha_is_recovered_from_noiseless_data():
     )
     assert alpha_hat == pytest.approx(ALPHA, rel=0.10)
     assert abs(alpha_hat - ALPHA) < abs(ALPHA_INIT - ALPHA) / 10  # it moved, a lot
-    assert history[-1][3] < 0.05  # and the field it came with solves the PDE
+    # and the field it came with solves the PDE. Not read off the last step alone:
+    # at this learning rate Adam spikes the field error to 0.1-0.2 on a few percent
+    # of steps, and which steps depends on the CPU's rounding (CI landed on one at
+    # step 2000). The median of steps 1000, 1500 and 2000 needs two at once.
+    assert [h[0] for h in history[-3:]] == [1000, 1500, 2000]
+    assert np.median([h[3] for h in history[-3:]]) < 0.05
 
 
 def test_without_the_data_term_alpha_is_not_identified():
